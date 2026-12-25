@@ -249,6 +249,7 @@
                (setf (%take-error take) (princ-to-string condition)))
              (ignore-errors (%request-stop take :urgent t))))
       (ignore-errors (close (uiop:process-info-output (%take-process take))))
+      (ignore-errors (delete-file (%take-stop-file take)))
       (bt:with-lock-held (*lock*) (setf (%take-done take) t))
       (%publish take))))
 
