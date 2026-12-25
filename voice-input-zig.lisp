@@ -327,8 +327,10 @@
               (%clear-status existing)
               (bt:with-lock-held (*lock*) (remhash session-id *takes*))))))
     (let* ((options (%options-from-settings))
-           (stop-file (let ((configured (getf options :stop-file)))
-                        (if (plusp (length configured)) configured (%stop-path))))
+           (stop-file (let ((path (let ((configured (getf options :stop-file)))
+                                    (if (plusp (length configured)) configured (%stop-path)))))
+                        (ignore-errors (when (probe-file path) (delete-file path)))
+                        path))
            (argv (if (plusp (length (getf options :stop-file)))
                      argv
                      (append argv (list "--stop-file" (namestring stop-file)))))
