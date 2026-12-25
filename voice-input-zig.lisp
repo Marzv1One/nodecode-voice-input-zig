@@ -552,9 +552,10 @@ Tab takes the live row only on an empty composer; with text, use Alt+V or
   (:start (lambda () (nle:on-stop #'%stop-all)))
   (:help "voice-input-zig" "Stream Zig realtime-stt text with live status and batch appends"
    "/voice-zig start launches the configured CLI and reads stdout character by character.
-The live status row grows as text arrives. Tab on that row, or /voice-zig append,
-appends exactly the new batch to the composer; /voice-zig stop stops capture and
-appends the remainder. /voice-zig cancel discards unappended text.
+The live status row grows as text arrives. On this profile Alt+V, or
+/voice-zig append, appends exactly the new batch without replacing existing
+prompt text; Tab takes the row only when the composer is empty. /voice-zig stop
+stops capture and appends the remainder. /voice-zig cancel discards unappended text.
 Nodecode command effects are performed by the invoking shell only when a command
 returns, and worker threads do not inherit *slash-effects*. Automatic composer
 pushes from the reader are therefore not exposed by the public cell API. On
