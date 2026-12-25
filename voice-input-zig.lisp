@@ -161,7 +161,7 @@
                 (list "--stop-file" (getf options :stop-file)))
               (when pass-to-cli (list "--api-key" key))
               (when (getf options :verbose) (list "--verbose"))
-              (when (plusp (length input)) (list input)))))
+              (when (plusp (length input)) (list "--" input)))))
       (values argv nil))))
 
 (defun %redacted-arguments (argv)
@@ -336,6 +336,7 @@
               (when (> (length text) appended)
                 (return-from %start
                   "The previous take has unappended text. /voice-zig append or /voice-zig cancel first."))
+              (%join-reader existing)
               (%clear-status existing)
               (bt:with-lock-held (*lock*) (remhash session-id *takes*))))))
     (let* ((options (%options-from-settings))
