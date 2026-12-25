@@ -288,6 +288,11 @@
    (format nil "voice-zig-~D-~D.log" (get-universal-time) (random 100000))
    (uiop:temporary-directory)))
 
+(defun %stop-path ()
+  (merge-pathnames
+   (format nil "voice-zig-~D-~D.stop" (get-universal-time) (random 100000))
+   (uiop:temporary-directory)))
+
 (defun %start (session-id)
   (multiple-value-bind (argv problem) (%build-arguments (%options-from-settings))
     (when problem (return-from %start problem))
