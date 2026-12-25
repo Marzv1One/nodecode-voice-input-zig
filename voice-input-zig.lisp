@@ -25,6 +25,7 @@
   (bt:with-lock-held (*lock*) (gethash take *stop-files*)))
 
 (defun (setf %take-stop-file) (path take)
+  ;; Side table: SBCL cannot add a slot to a live structure incompatibly.
   (bt:with-lock-held (*lock*)
     (if path
         (setf (gethash take *stop-files*) path)
