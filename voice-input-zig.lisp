@@ -252,20 +252,33 @@
       (bt:with-lock-held (*lock*) (setf (%take-done take) t))
       (%publish take))))
 
+(defun %kill-tree (process)
+  #+win32
+  (ignore-errors
+    (uiop:run-program
+     (list "taskkill" "/PID" (write-to-string (sb-ext:process-pid process)) "/T" "/F")
+     :output :string :error-output :string :ignore-error-status t))
+  #-win32
+  (ignore-errors (uiop:terminate-process process :urgent t)))
+
 (defun %request-stop (take &key urgent)
   (bt:with-lock-held (*lock*) (setf (%take-stop-requested take) t))
   (bt:with-lock-held ((%take-stop-lock take))
     (let ((process (%take-process take)))
       (when (and process (uiop:process-alive-p process))
         (if urgent
-            (ignore-errors (uiop:terminate-process process :urgent t))
-            (let ((signaled (ignore-errors (uiop:terminate-process process) t)))
-              (if signaled
-                  (loop repeat 50 while (uiop:process-alive-p process)
-                        do (sleep 0.1))
-                  (ignore-errors (uiop:terminate-process process :urgent t)))
-              (when (uiop:process-alive-p process)
-                (ignore-errors (uiop:terminate-process process :urgent t)))))))))
+            (%kill-tree process)
+            (progn
+              (ignore-errors (when (probe-file (%take-stop-file take))
+                               (delete-file (%take-stop-file take))))
+              (handler-case
+                  (with-open-file (out (%take-stop-file take)
+                                       :direction :output :if-exists :supersede)
+                    (write-line "stop" out))
+                (error () (%kill-tree process)))
+              (loop repeat 50 while (uiop:process-alive-p process)
+                    do (sleep 0.1))
+              (when (uiop:process-alive-p process) (%kill-tree process))))))))
 
 (defun %await-done (take &optional (seconds 10))
   (loop repeat (ceiling seconds 0.1)
