@@ -198,7 +198,7 @@
                             state appended (length text)
                             (plusp (length tail)) tail
                             (if (plusp remaining)
-                                (format nil " — Tab appends ~D" remaining) ""))))
+                                (format nil " — Alt+V appends ~D" remaining) ""))))
       (if (plusp remaining)
           (nle:status-row message :key (%status-key (%take-session-id take))
                           :session-id (%take-session-id take)
