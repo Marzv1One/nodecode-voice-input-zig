@@ -146,6 +146,8 @@
               (when (getf options :realtime) (list "--realtime"))
               (when (getf options :binary) (list "--binary"))
               (when (plusp (length endpoint)) (list "--endpoint" endpoint))
+              (when (plusp (length (getf options :stop-file)))
+                (list "--stop-file" (getf options :stop-file)))
               (when pass-to-cli (list "--api-key" key))
               (when (getf options :verbose) (list "--verbose"))
               (when (plusp (length input)) (list input)))))
