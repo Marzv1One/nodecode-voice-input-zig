@@ -6,7 +6,7 @@
 (in-package #:marzv1one-voice-input-zig)
 
 (defstruct (%take (:constructor %make-take))
-  session-id process reader watchdog
+  session-id process reader watchdog stop-file
   (stop-lock (bt:make-lock "voice-input-zig stop"))
   started argv log max-seconds
   (transcript (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
@@ -17,19 +17,6 @@
   "Active and finished takes, keyed by Nodecode session id.")
 
 (defvar *lock* (bt:make-lock "voice-input-zig state"))
-
-(defvar *stop-files* (make-hash-table :test 'eq))
-
-(defun %take-stop-file (take)
-  (bt:with-lock-held (*lock*) (gethash take *stop-files*)))
-
-(defun (setf %take-stop-file) (path take)
-  ;; Side table: SBCL cannot add a slot to a live structure incompatibly.
-  (bt:with-lock-held (*lock*)
-    (if path
-        (setf (gethash take *stop-files*) path)
-        (remhash take *stop-files*)))
-  path)
 
 (defun %trim (value)
   (string-trim '(#\Space #\Tab #\Newline #\Return)
