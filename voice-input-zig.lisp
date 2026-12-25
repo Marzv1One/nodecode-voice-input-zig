@@ -309,9 +309,15 @@
               (%clear-status existing)
               (bt:with-lock-held (*lock*) (remhash session-id *takes*))))))
     (let* ((options (%options-from-settings))
+           (stop-file (let ((configured (getf options :stop-file)))
+                        (if (plusp (length configured)) configured (%stop-path))))
+           (argv (if (plusp (length (getf options :stop-file)))
+                     argv
+                     (append argv (list "--stop-file" (namestring stop-file)))))
            (log (%log-path))
            (take (%make-take :session-id session-id :started (get-universal-time)
-                             :argv argv :log log :max-seconds (getf options :max-seconds)))
+                             :argv argv :log log :stop-file stop-file
+                             :max-seconds (getf options :max-seconds)))
            (process
              (handler-case
                  (uiop:launch-program argv :input nil :output :stream
