@@ -354,7 +354,8 @@
                                       :error-output log :external-format :utf-8)
                (error (condition)
                  (return-from %start (format nil "Could not launch realtime-stt: ~A" condition))))))
-      (setf (%take-process take) process)
+      (setf (%take-stop-file take) stop-file
+            (%take-process take) process)
       (bt:with-lock-held (*lock*) (setf (gethash session-id *takes*) take))
       (%publish take)
       (setf (%take-reader take)
