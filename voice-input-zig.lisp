@@ -256,7 +256,7 @@
              (ignore-errors (%request-stop take :urgent t))))
       (ignore-errors (close (uiop:process-info-output (%take-process take))))
       (ignore-errors (delete-file (%take-stop-file take)))
-      (setf (%take-stop-file take) nil)
+      (%set-take-stop-file take nil)
       (bt:with-lock-held (*lock*) (setf (%take-done take) t))
       (%publish take))))
 
