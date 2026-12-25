@@ -384,6 +384,7 @@
     (unless (%await-done take)
       (%request-stop take :urgent t)
       (%await-done take 3)))
+  (%join-reader take)
   (multiple-value-bind (text dialog effects) (%append take)
     (%clear-status take)
     (values text dialog effects)))
