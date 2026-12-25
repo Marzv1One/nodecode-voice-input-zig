@@ -560,7 +560,7 @@ automatically push composer appends; use the live row's Tab action for batches."
   (:command "voice-zig" 'voice-zig
    :description "Stream Zig realtime-stt dictation: start, append batches, stop, cancel, status")
   (:start (lambda () (nle:on-stop #'%stop-all)))
-  (:help "voice-input-zig" "Stream the Zig realtime-stt CLI into the prompt"
+  (:help "voice-input-zig" "Stream Zig realtime-stt text with live status and batch appends"
    "/voice-zig start launches the configured CLI and reads stdout character by character.
 The live status row grows as text arrives. Tab on that row, or /voice-zig append,
 appends exactly the new batch to the composer; /voice-zig stop stops capture and
