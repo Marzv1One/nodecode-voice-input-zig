@@ -486,9 +486,9 @@
 /voice-zig status    process state, counts, redacted argv and log
 /voice-zig devices   list DirectShow capture devices
 /voice-zig cli-help  show the wrapped CLI's own --help
-Settings: /settings under voice-input-zig. Tab on the live status row runs append.
-Nodecode applies draft effects only when a command returns, so workers cannot
-automatically push composer appends; use the live row's Tab action for batches.")
+Settings: /settings under voice-input-zig. Alt+V appends without replacing text.
+Tab takes the live row only on an empty composer; with text, use Alt+V or
+/voice-zig append. Workers cannot push composer effects automatically.")
 
 (defun voice-zig (args session-id)
   "/voice-zig [start|append|stop|cancel|status|devices|cli-help] => stream dictation."
