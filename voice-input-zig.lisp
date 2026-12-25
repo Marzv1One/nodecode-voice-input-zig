@@ -73,6 +73,7 @@
         :device (%trim (setting :device))
         :input (%trim (setting :input))
         :ffmpeg (%trim (setting :ffmpeg))
+        :stop-file (%trim (setting :stop-file))
         :sample-rate (%integer-setting :sample-rate 16000)
         :language (%trim (setting :language))
         :context-bias (remove-if (lambda (term) (zerop (length (%trim term))))
