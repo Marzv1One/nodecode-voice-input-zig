@@ -19,6 +19,17 @@
 (defvar *takes* (make-hash-table :test 'equal)
   "Active and finished takes, keyed by Nodecode session id.")
 (defvar *lock* (bt:make-lock "voice-input-zig state"))
+(defvar *stop-files* (make-hash-table :test 'eq))
+
+(defun %take-stop-file (take)
+  (bt:with-lock-held (*lock*) (gethash take *stop-files*)))
+
+(defun (setf %take-stop-file) (path take)
+  (bt:with-lock-held (*lock*)
+    (if path
+        (setf (gethash take *stop-files*) path)
+        (remhash take *stop-files*)))
+  path)
 
 ;;; Settings and argument construction -------------------------------------
 
