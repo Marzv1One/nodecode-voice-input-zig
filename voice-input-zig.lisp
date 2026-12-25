@@ -404,6 +404,8 @@
                  (loop for take being the hash-values of *takes* collect take))))
     (dolist (take takes)
       (%request-stop take :urgent t)
+      (%await-done take 3)
+      (%join-reader take)
       (%clear-status take))
     (bt:with-lock-held (*lock*) (clrhash *takes*))))
 
