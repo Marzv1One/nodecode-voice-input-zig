@@ -392,6 +392,7 @@
 (defun %cancel (take)
   (%request-stop take :urgent t)
   (%await-done take 3)
+  (%join-reader take)
   (%clear-status take)
   (let ((discarded (bt:with-lock-held (*lock*)
                      (- (fill-pointer (%take-transcript take)) (%take-appended take)))))
