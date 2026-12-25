@@ -515,7 +515,7 @@ automatically push composer appends; use the live row's Tab action for batches."
      :default "@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\\wave_{29C9B88F-803F-469C-9BC5-F42479B0A877}"
      :doc "DirectShow capture device for --capture; blank it to use input instead")
     ("input" :string :default ""
-     :doc "Optional positional raw PCM FILE; requires a blank device and enables --realtime")
+     :doc "Optional positional raw PCM FILE; requires blank device; realtime optionally paces it")
     ("ffmpeg" :string :default "ffmpeg"
      :doc "FFmpeg executable passed through --ffmpeg during capture")
     ("stop-file" :string :default ""
