@@ -1,4 +1,4 @@
-;;;; marzv1one-voice-input-zig.asd --- a cell the organism made, its definitions one per file. Generated at each definition; edit freely, the component list is the load order.
+;;;; marzv1one-voice-input-zig.asd --- a cell the organism made: cell.lisp, its package, then its code; edit freely, the component list is the load order.
 
 (defsystem "marzv1one-voice-input-zig"
   :description

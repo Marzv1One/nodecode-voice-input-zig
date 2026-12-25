@@ -1,12 +1,9 @@
-(in-package #:marzv1one-voice-input-zig)
-
-;;;; voice-input-zig — stream the Zig realtime-stt CLI into the composer.
+;;;; voice-input-zig.lisp --- Stream dictation into the prompt with the Zig realtime-stt CLI
 ;;;;
-;;;; Nodecode applies :draft effects only when a command returns; a worker
-;;;; cannot push them into a shell. The reader therefore appends every character
-;;;; to a per-session transcript and publishes a live status row. Tab on that row
-;;;; (or /voice-zig append) appends exactly the new batch; /voice-zig stop
-;;;; appends the remainder. Without :draft support, APPEND answers the new text.
+;;;; The cell's code, in the order it loads: cell.lisp declares the package
+;;;; it reads in. Folded by fold-cell from one file per definition.
+
+(in-package #:marzv1one-voice-input-zig)
 
 (defstruct (%take (:constructor %make-take))
   session-id process reader watchdog
@@ -18,7 +15,9 @@
 
 (defvar *takes* (make-hash-table :test 'equal)
   "Active and finished takes, keyed by Nodecode session id.")
+
 (defvar *lock* (bt:make-lock "voice-input-zig state"))
+
 (defvar *stop-files* (make-hash-table :test 'eq))
 
 (defun %take-stop-file (take)
@@ -31,8 +30,6 @@
         (setf (gethash take *stop-files*) path)
         (remhash take *stop-files*)))
   path)
-
-;;; Settings and argument construction -------------------------------------
 
 (defun %trim (value)
   (string-trim '(#\Space #\Tab #\Newline #\Return)
@@ -174,8 +171,6 @@
                     (when (equal argument "--api-key") (setf redact-next t))
                     argument)))
             copy)))
-
-;;; Live transcript and process lifecycle ----------------------------------
 
 (defun %status-key (session-id)
   (format nil "marzv1one-voice-input-zig/~A" session-id))
@@ -425,8 +420,6 @@
       (%clear-status take))
     (bt:with-lock-held (*lock*) (clrhash *takes*))))
 
-;;; Information -------------------------------------------------------------
-
 (defun %status (session-id)
   (let ((take (%find-take session-id)))
     (if (null take)
@@ -497,8 +490,6 @@
 Settings: /settings under voice-input-zig. Tab on the live status row runs append.
 Nodecode applies draft effects only when a command returns, so workers cannot
 automatically push composer appends; use the live row's Tab action for batches.")
-
-;;; Command and declaration -------------------------------------------------
 
 (defun voice-zig (args session-id)
   "/voice-zig [start|append|stop|cancel|status|devices|cli-help] => stream dictation."
@@ -573,9 +564,3 @@ Settings cover cli, device (--capture), input (positional FILE), ffmpeg,
 sample-rate, language, context-bias, delay, chunk-bytes, realtime, binary,
 endpoint, api-key, verbose, plus the cell's max-seconds guard. /voice-zig cli-help
 runs the wrapped CLI's --help; /voice-zig devices lists capture devices."))
-
-;;; end of voice-input-zig
-
-;;; final source reload
-
-;;; tracked writer reload
