@@ -347,8 +347,7 @@
                      (append argv (list "--stop-file" (namestring stop-file)))))
            (log (%log-path))
            (take (%make-take :session-id session-id :started (get-universal-time)
-                             :argv argv :log log :stop-file stop-file
-                             :max-seconds (getf options :max-seconds)))
+                             :argv argv :log log :max-seconds (getf options :max-seconds)))
            (process
              (handler-case
                  (uiop:launch-program argv :input nil :output :stream
