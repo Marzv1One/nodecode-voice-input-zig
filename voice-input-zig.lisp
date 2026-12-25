@@ -11,7 +11,7 @@
 (defstruct (%take (:constructor %make-take))
   session-id process reader watchdog
   (stop-lock (bt:make-lock "voice-input-zig stop"))
-  started argv log stop-file max-seconds
+  started argv log max-seconds
   (transcript (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
   (appended 0)
   done stop-requested exit-code error)
