@@ -213,15 +213,26 @@
          (handler-case
              (progn
                (let ((input (uiop:process-info-output (%take-process take))))
-                 (loop for char = (read-char input nil nil)
-                       while char
-                       do (bt:with-lock-held (*lock*)
-                            (vector-push-extend char (%take-transcript take)))
-                          (incf pending)
-                          (when (or (char= char #\Newline) (>= pending 24))
-                            (%publish take)
-                            (setf pending 0))))
-               (let ((code (uiop:wait-process (%take-process take))))
+                 (loop for char = (read-char-no-hang input nil :eof)
+                       until (eq char :eof)
+                       do (cond
+                            (char
+                             (bt:with-lock-held (*lock*)
+                               (vector-push-extend char (%take-transcript take)))
+                             (incf pending)
+                             (when (or (char= char #\Newline) (>= pending 24))
+                               (%publish take)
+                               (setf pending 0)))
+                            ((plusp pending)
+                             ;; Flush a short delta as soon as the pipe is idle;
+                             ;; do not wait for a newline or another token.
+                             (%publish take)
+                             (setf pending 0)
+                             (sleep 0.02))
+                            (t (sleep 0.02)))))
+               (when (plusp pending) (%publish take))
+               (let* ((code (uiop:wait-process (%take-process take)))
+                      (log (and (not (zerop code)) (%log-tail (%take-log take)))))
                  (bt:with-lock-held (*lock*)
                    (setf (%take-exit-code take) code))
                  (when (and (not (zerop code))
@@ -229,11 +240,11 @@
                    (bt:with-lock-held (*lock*)
                      (setf (%take-error take)
                            (format nil "CLI exited ~D~@[: ~A~]" code
-                                   (plusp (length (or (%log-tail (%take-log take)) "")))
-                                   (%log-tail (%take-log take))))))))
+                                   (and log (plusp (length log))) log))))))
            (error (condition)
              (bt:with-lock-held (*lock*)
-               (setf (%take-error take) (princ-to-string condition)))))
+               (setf (%take-error take) (princ-to-string condition)))
+             (ignore-errors (%request-stop take :urgent t))))
       (ignore-errors (close (uiop:process-info-output (%take-process take))))
       (bt:with-lock-held (*lock*) (setf (%take-done take) t))
       (%publish take))))
