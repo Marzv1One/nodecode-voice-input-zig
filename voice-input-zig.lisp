@@ -507,6 +507,8 @@ automatically push composer appends; use the live row's Tab action for batches."
      :doc "Optional positional raw PCM FILE; requires a blank device and enables --realtime")
     ("ffmpeg" :string :default "ffmpeg"
      :doc "FFmpeg executable passed through --ffmpeg during capture")
+    ("stop-file" :string :default ""
+     :doc "--stop-file PATH; blank allocates a unique per-take control file (recommended)")
     ("sample-rate" :integer :default 16000 :min 8000
      :doc "--sample-rate HZ, 8000..48000; PCM sample rate")
     ("language" :string :default ""
