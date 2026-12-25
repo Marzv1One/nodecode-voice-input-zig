@@ -574,3 +574,5 @@ endpoint, api-key, verbose, plus the cell's max-seconds guard. /voice-zig cli-he
 runs the wrapped CLI's --help; /voice-zig devices lists capture devices."))
 
 ;;; end of voice-input-zig
+
+;;; final source reload
