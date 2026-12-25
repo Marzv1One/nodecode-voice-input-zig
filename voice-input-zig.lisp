@@ -281,6 +281,10 @@
                     do (sleep 0.1))
               (when (uiop:process-alive-p process) (%kill-tree process))))))))
 
+(defun %join-reader (take)
+  (let ((reader (%take-reader take)))
+    (when reader (ignore-errors (bt:join-thread reader)))))
+
 (defun %await-done (take &optional (seconds 10))
   (loop repeat (ceiling seconds 0.1)
         when (bt:with-lock-held (*lock*) (%take-done take)) do (return t)
