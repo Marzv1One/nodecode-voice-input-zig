@@ -515,7 +515,8 @@
 
 (define-hook nle::gateway-slash-answer "voice-zig-start" (next model line &rest args)
   (let ((sid (nle::chat-model-session-id model)))
-    (if (and sid (string-equal (%trim line) "/voice-zig start"))
+    (if (and sid (equalp (remove "" (uiop:split-string (%trim line) :separator '(#\Space #\Tab)) :test #'equal)
+                           '("/voice-zig" "start")))
         (let* ((token (nlk:make-durable-id "stream"))
                (answer (apply next model (format nil "/voice-zig start ~A" token) args)))
           ;; A rejected second start must not disarm the original stream.
