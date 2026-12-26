@@ -285,7 +285,7 @@
   #+win32
   (ignore-errors
     (uiop:run-program
-     (list "taskkill" "/PID" (write-to-string (sb-ext:process-pid process)) "/T" "/F")
+     (list "taskkill" "/PID" (write-to-string (uiop:process-info-pid process)) "/T" "/F")
      :output :string :error-output :string :ignore-error-status t))
   #-win32
   (ignore-errors (uiop:terminate-process process :urgent t)))
