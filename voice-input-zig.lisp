@@ -465,6 +465,9 @@
                         (stop-requested "Stopping")
                         (t (format nil "Capturing for ~Ds"
                                    (- (get-universal-time) (%take-started take)))))
+                  (bt:with-lock-held (*lock*)
+                    (let ((state (gethash take *streams*)))
+                      (if (and state (%stream-state-token state)) "automatic" "manual")))
                   (length text) appended (- (length text) appended)
                   (or exit-code "running") error (%take-log take)
                   (%redacted-arguments (%take-argv take)))))))
