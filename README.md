@@ -8,7 +8,7 @@ session.
 
 The complete dependency-free Zig project is included in `realtime-stt/`:
 its sources, build files, CLI README, and local tests. It was copied from CLI
-commit `15a9fa1`; the original source checkout is not required.
+commit `ed26930`; the original source checkout is not required.
 
 Build it from this cell directory:
 
