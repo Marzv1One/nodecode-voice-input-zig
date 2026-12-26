@@ -435,7 +435,7 @@
 (defun %status (session-id)
   (let ((take (%find-take session-id)))
     (if (null take)
-        (format nil "Idle.~%CLI: ~A~%device: ~A" (%trim (setting :cli))
+        (format nil "Idle.~%CLI: ~A~%device: ~A" (%configured-cli)
                 (%trim (setting :device)))
         (multiple-value-bind (text appended done stop-requested exit-code error)
             (bt:with-lock-held (*lock*)
