@@ -89,6 +89,12 @@
   (let ((cli (%trim (setting :cli))))
     (if (plusp (length cli)) cli (%bundled-cli))))
 
+(defun %saved-options ()
+  (let* ((path '("voice-input-zig"))
+         (table (section-table (read-shared-config) path))
+         (*voice-input-zig* (section-settings (find-section path) table)))
+    (%options-from-settings)))
+
 (defun %options-from-settings ()
   (list :cli (%configured-cli)
         :device (%trim (setting :device))
