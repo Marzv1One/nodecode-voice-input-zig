@@ -148,7 +148,9 @@ fn run(init: std.process.Init) !void {
     var input_file_reader = input_file.readerStreaming(io, &input_buffer);
     const input_reader = &input_file_reader.interface;
 
-    if (options.verbose) std.debug.print("realtime-stt: session ready; streaming PCM\n", .{});
+    // Stop-file clients use this handshake marker without enabling verbose logging.
+    if (options.verbose or options.stop_file != null)
+        std.debug.print("realtime-stt: session ready; streaming PCM\n", .{});
 
     var stdout_buffer: [4096]u8 = undefined;
     var stdout_file_writer = Io.File.Writer.initStreaming(.stdout(), io, &stdout_buffer);

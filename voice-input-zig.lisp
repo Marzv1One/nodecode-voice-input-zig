@@ -184,44 +184,49 @@
                     argument)))
             copy)))
 
-(defun %status-key (session-id)
-  (format nil "marzv1one-voice-input-zig/~A" session-id))
+;; Kept separately so reloading the cell doesn't invalidate existing takes.
+(defstruct %stream-state token ready last-delta)
+(defvar *streams* (make-hash-table :test 'eq :weakness :key))
+
+(defun %status-key (session-id &optional token)
+  (format nil "marzv1one-voice-input-zig/~A~@[/~A~]" session-id token))
 
 (defun %take-text (take)
   (let ((vector (%take-transcript take)))
     (coerce (subseq vector 0 (fill-pointer vector)) 'string)))
 
-(defun %one-line-tail (text &optional (limit 140))
-  (let* ((tail (subseq text (max 0 (- (length text) limit))))
-         (clean (substitute #\Space #\Newline tail)))
-    (substitute #\Space #\Return clean)))
+(defun %stream-label (take state now)
+  (cond ((%take-error take) "failed")
+        ((%take-done take) "disconnected")
+        ((%take-stop-requested take) "stopping")
+        ((and state (%stream-state-last-delta state)
+              (< (- now (%stream-state-last-delta state)) internal-time-units-per-second))
+         "connected · transcribing")
+        ((or (and state (%stream-state-ready state)) (plusp (length (%take-transcript take))))
+         "connected · listening")
+        (t "connecting")))
 
 (defun %publish (take)
-  (multiple-value-bind (text appended done stop-requested exit-code error)
-      (bt:with-lock-held (*lock*)
-        (values (%take-text take) (%take-appended take) (%take-done take)
-                (%take-stop-requested take) (%take-exit-code take) (%take-error take)))
-    (let* ((remaining (- (length text) appended))
-           (state (cond (error "failed")
-                        (done (format nil "finished~@[ exit ~D~]" exit-code))
-                        (stop-requested "stopping")
-                        (t "live")))
-           (tail (%one-line-tail text))
-           (message (format nil "voice-zig ~A: ~D/~D chars~@[: ~A~]~A"
-                            state appended (length text)
-                            (plusp (length tail)) tail
-                            (if (plusp remaining)
-                                (format nil " — Alt+V appends ~D" remaining) ""))))
-      (if (plusp remaining)
-          (nle:status-row message :key (%status-key (%take-session-id take))
-                          :session-id (%take-session-id take)
-                          :run "/voice-zig append" :verb "append")
-          (nle:status-row message :key (%status-key (%take-session-id take))
-                          :session-id (%take-session-id take))))))
+  ;; A pulse changes the board even when the label hasn't changed. Never
+  ;; broadcast a transcript, command or draft to other attached shells.
+  (let ((sid (%take-session-id take)) (now (get-internal-real-time)))
+    (multiple-value-bind (message key)
+        (bt:with-lock-held (*lock*)
+          (let* ((state (gethash take *streams*))
+                 (token (and state (%stream-state-token state)))
+                 (pending (and token (> (length (%take-transcript take)) (%take-appended take)))))
+            (values (format nil "voice-zig · WS ~A~A" (%stream-label take state now)
+                            (cond ((not pending) "")
+                                  ((evenp (floor now internal-time-units-per-second)) " •")
+                                  (t " ••")))
+                    (%status-key sid token))))
+      (nle:status-row message :key key :session-id sid))))
 
 (defun %clear-status (take)
-  (nle:status-row nil :key (%status-key (%take-session-id take))
-                  :session-id (%take-session-id take)))
+  (let* ((sid (%take-session-id take))
+         (state (bt:with-lock-held (*lock*) (gethash take *streams*))))
+    (nle:status-row nil :key (%status-key sid (and state (%stream-state-token state)))
+                        :session-id sid)))
 
 (defun %log-tail (path)
   (ignore-errors
@@ -229,30 +234,35 @@
       (string-trim '(#\Newline #\Return #\Space)
                    (subseq text (max 0 (- (length text) 700)))))))
 
+(defun %read-stream (take)
+  (let ((input (uiop:process-info-output (%take-process take)))
+        (state (bt:with-lock-held (*lock*) (gethash take *streams*)))
+        (next-tick 0) (next-probe 0))
+    (loop for char = (read-char-no-hang input nil :eof)
+          for now = (get-internal-real-time)
+          until (eq char :eof)
+          do (when char
+               (bt:with-lock-held (*lock*)
+                 (vector-push-extend char (%take-transcript take))
+                 (setf (%stream-state-ready state) t
+                       (%stream-state-last-delta state) now)))
+             (when (>= now next-tick)
+               (setf next-tick (+ now (ceiling internal-time-units-per-second 8)))
+               ;; Older/external CLIs may not log readiness. Their first
+               ;; stdout delta also proves the session made it through setup.
+               (when (and (not (%stream-state-ready state)) (>= now next-probe))
+                 (setf next-probe (+ now (ceiling internal-time-units-per-second 4)))
+                 (when (search "realtime-stt: session ready; streaming PCM"
+                               (or (%log-tail (%take-log take)) ""))
+                   (bt:with-lock-held (*lock*) (setf (%stream-state-ready state) t))))
+               (%publish take))
+             (unless char (sleep 0.02)))))
+
 (defun %reader (take)
-  (let ((pending 0))
-    (unwind-protect
-         (handler-case
-             (progn
-               (let ((input (uiop:process-info-output (%take-process take))))
-                 (loop for char = (read-char-no-hang input nil :eof)
-                       until (eq char :eof)
-                       do (cond
-                            (char
-                             (bt:with-lock-held (*lock*)
-                               (vector-push-extend char (%take-transcript take)))
-                             (incf pending)
-                             (when (or (char= char #\Newline) (>= pending 24))
-                               (%publish take)
-                               (setf pending 0)))
-                            ((plusp pending)
-                             ;; Flush a short delta as soon as the pipe is idle;
-                             ;; do not wait for a newline or another token.
-                             (%publish take)
-                             (setf pending 0)
-                             (sleep 0.02))
-                            (t (sleep 0.02)))))
-               (when (plusp pending) (%publish take))
+  (unwind-protect
+       (handler-case
+           (progn
+             (%read-stream take)
                (let* ((code (uiop:wait-process (%take-process take)))
                       (log (and (not (zerop code)) (%log-tail (%take-log take)))))
                  (bt:with-lock-held (*lock*)
@@ -271,7 +281,7 @@
       (ignore-errors (delete-file (%take-stop-file take)))
       (%set-take-stop-file take nil)
       (bt:with-lock-held (*lock*) (setf (%take-done take) t))
-      (%publish take))))
+      (%publish take)))
 
 (defun %kill-tree (process)
   #+win32
@@ -331,8 +341,13 @@
    (format nil "voice-zig-~D-~D.stop" (get-universal-time) (random 100000))
    (uiop:temporary-directory)))
 
-(defun %start (session-id)
-  (multiple-value-bind (argv problem) (%build-arguments (%options-from-settings))
+(defparameter *stream-started* "Streaming to prompt. /voice-zig stop to finish.")
+
+(defun %start (session-id &optional token (options (%options-from-settings)))
+  ;; Insert before the positional file argument's -- separator.
+  (when (zerop (length (getf options :stop-file)))
+    (setf (getf options :stop-file) (namestring (%stop-path))))
+  (multiple-value-bind (argv problem) (%build-arguments options)
     (when problem (return-from %start problem))
     (let ((existing (bt:with-lock-held (*lock*) (gethash session-id *takes*))))
       (when existing
@@ -347,14 +362,9 @@
               (%join-reader existing)
               (%clear-status existing)
               (bt:with-lock-held (*lock*) (remhash session-id *takes*))))))
-    (let* ((options (%options-from-settings))
-           (stop-file (let ((path (let ((configured (getf options :stop-file)))
-                                    (if (plusp (length configured)) configured (%stop-path)))))
-                        (ignore-errors (when (probe-file path) (delete-file path)))
-                        path))
-           (argv (if (plusp (length (getf options :stop-file)))
-                     argv
-                     (append argv (list "--stop-file" (namestring stop-file)))))
+    (let ((path (getf options :stop-file)))
+      (ignore-errors (when (probe-file path) (delete-file path))))
+    (let* ((stop-file (getf options :stop-file))
            (log (%log-path))
            (take (%make-take :session-id session-id :started (get-universal-time)
                              :argv argv :log log :max-seconds (getf options :max-seconds)))
@@ -366,7 +376,9 @@
                  (return-from %start (format nil "Could not launch realtime-stt: ~A" condition))))))
       (%set-take-stop-file take stop-file)
       (setf (%take-process take) process)
-      (bt:with-lock-held (*lock*) (setf (gethash session-id *takes*) take))
+      (bt:with-lock-held (*lock*)
+        (setf (gethash session-id *takes*) take
+              (gethash take *streams*) (make-%stream-state :token token)))
       (%publish take)
       (setf (%take-reader take)
             (bt:make-thread (lambda () (%reader take))
@@ -375,23 +387,26 @@
         (setf (%take-watchdog take)
               (bt:make-thread (lambda () (%watchdog take))
                               :name (format nil "voice-input-zig-guard-~A" session-id))))
-      (sleep 0.2)
-      (if (bt:with-lock-held (*lock*) (%take-done take))
-          (format nil "Capture finished. /voice-zig append delivers the text; /voice-zig status shows details.")
-          (format nil "Capturing; live text is in the status row. Tab or /voice-zig append adds new batches; /voice-zig stop appends the remainder."
-                  )))))
+      (if token *stream-started*
+          "Capture started. /voice-zig append or /voice-zig stop to collect text."))))
 
 (defun %find-take (session-id)
   (bt:with-lock-held (*lock*) (gethash session-id *takes*)))
 
-(defun %append (take)
+(defun %append (take &optional token)
   (multiple-value-bind (new total)
       (bt:with-lock-held (*lock*)
-        (let* ((text (%take-text take))
+        (let* ((text (%take-transcript take))
                (start (%take-appended take))
-               (new (subseq text start)))
+               (state (gethash take *streams*)))
+          (when (and token
+                     (not (and state (equal token (%stream-state-token state))
+                               (eq take (gethash (%take-session-id take) *takes*))
+                               (member :draft nle:*slash-effects*)
+                               (< start (length text)))))
+            (return-from %append "No pending stream."))
           (setf (%take-appended take) (length text))
-          (values new (length text))))
+          (values (subseq text start) (length text))))
     (%publish take)
     (cond
       ((zerop (length new))
@@ -490,27 +505,77 @@
                         :ignore-error-status t :external-format :utf-8)
     (if (plusp (length out)) out err)))
 
+;; The worker runs in the gateway; only the initiating TUI owns the draft.
+;; Shells load these hooks at top level, unlike the gateway-only :start.
+(defvar *shell-streams* (make-hash-table :test 'eq :weakness :key))
+
+(define-hook nle::gateway-slash-answer "voice-zig-start" (next model line &rest args)
+  (let ((sid (nle::chat-model-session-id model)))
+    (if (and sid (string-equal (%trim line) "/voice-zig start"))
+        (let* ((token (nlk:make-durable-id "stream"))
+               (answer (apply next model (format nil "/voice-zig start ~A" token) args)))
+          ;; A rejected second start must not disarm the original stream.
+          (when (equal *stream-started* (gethash "text" answer))
+            (setf (gethash model *shell-streams*)
+                  (acons sid token (remove sid (gethash model *shell-streams*)
+                                           :key #'car :test #'equal))))
+          answer)
+        (apply next model line args))))
+
+(defun %draft-available-p (model)
+  ;; :append moves to the end then inserts, which would delete a selection.
+  (let ((editor (nle::chat-model-editor model)))
+    (and editor (not (nle::editor-mark editor))
+         (not (nle::chat-model-dialog model))
+         (not (nle::chat-model-composer-ask model))
+         (not (uiop:string-prefix-p "/" (string-left-trim '(#\Space #\Tab)
+                                                         (nle::editor-value editor)))))))
+
+(defun %deliver-pulse (model board)
+  (let* ((sid (nle::chat-model-session-id model))
+         (token (cdr (assoc sid (gethash model *shell-streams*) :test #'equal))))
+    (when token
+      (let ((key (%status-key sid token)))
+        (when (and (loop for row across (or (gethash "rows" board) #())
+                         thereis (and (equal key (gethash "key" row))
+                                      (equal sid (gethash "session_id" row))
+                                      (%ends-with (gethash "text" row) "•")))
+                   (%draft-available-p model))
+          ;; Never run a line from the board. Only ask for this take's unseen
+          ;; suffix; skip normal slash dispatch (no composer reset or toast).
+          (let ((answer (nle::gateway-slash-answer model (format nil "/voice-zig pull ~A" token))))
+            (nle::perform-answer-effects model answer)))))))
+
+(define-hook nle::note-status-rows "voice-zig-pulse" (next model board)
+  (multiple-value-prog1 (funcall next model board)
+    ;; A transient gateway failure must not break unrelated board updates.
+    (ignore-errors (%deliver-pulse model board))))
+
 (defun %menu ()
   "voice-input-zig — stream the Zig realtime-stt CLI
-/voice-zig start     start capture; live text appears in the status row
-/voice-zig append    append exactly the new transcript batch (aliases: poll)
+/voice-zig start     stream into this TUI prompt (start manual for pull only)
+/voice-zig append    collect any pending text (alias: poll)
 /voice-zig stop      stop capture and append the remainder (aliases: end, send)
 /voice-zig cancel    stop and discard unappended text (alias: discard)
 /voice-zig status    process state, counts, redacted argv and log
 /voice-zig devices   list DirectShow capture devices
 /voice-zig cli-help  show the wrapped CLI's own --help
-Settings: /settings under voice-input-zig. Alt+V appends without replacing text.
-Tab takes the live row only on an empty composer; with text, use Alt+V or
-/voice-zig append. Workers cannot push composer effects automatically.")
+Settings: /settings under voice-input-zig. Alt+V is a manual fallback.")
 
 (defun voice-zig (args session-id)
   "/voice-zig [start|append|stop|cancel|status|devices|cli-help] => stream dictation."
   (let* ((text (%trim args))
          (action (string-downcase (subseq text 0 (or (position #\Space text) (length text)))))
+         (arg (%trim (subseq text (length action))))
+         (token (and (<= 8 (length arg) 64) (eql 0 (search "stream-" arg))
+                     (every (lambda (c) (or (alphanumericp c) (char= c #\-))) arg)
+                     arg))
          (take (%find-take session-id)))
     (cond
       ((string= action "") (%menu))
-      ((string= action "start") (%start session-id))
+      ((string= action "start") (%start session-id token))
+      ((and (string= action "pull") token)
+       (if take (%append take token) "No pending stream."))
       ((member action '("append" "poll") :test #'string=)
        (if take (%append take) "No capture. /voice-zig start begins one."))
       ((member action '("stop" "end" "send") :test #'string=)
@@ -561,20 +626,17 @@ Tab takes the live row only on an empty composer; with text, use Alt+V or
     ("max-seconds" :integer :default 300 :min 0
      :doc "Cell-only auto-stop guard; 0 disables it, otherwise at least 5 seconds"))
   (:command "voice-zig" 'voice-zig
-   :description "Stream Zig realtime-stt dictation: start, append batches, stop, cancel, status")
+   :description "Stream Zig realtime-stt dictation into the prompt: start, stop, cancel, status")
   (:start (lambda () (nle:on-stop #'%stop-all)))
-  (:help "voice-input-zig" "Stream Zig realtime-stt text with live status and batch appends"
-   "/voice-zig start launches the configured CLI and reads stdout character by character.
-The Zig project is bundled in realtime-stt/; blank cli selects its zig-out build.
-Build there with zig build -Doptimize=ReleaseSafe after copying or pulling the cell.
-The live status row grows as text arrives. On this profile Alt+V, or
-/voice-zig append, appends exactly the new batch without replacing existing
-prompt text; Tab takes the row only when the composer is empty. /voice-zig stop
-stops capture and appends the remainder. /voice-zig cancel discards unappended text.
-Nodecode command effects are performed by the invoking shell only when a command
-returns, and worker threads do not inherit *slash-effects*. Automatic composer
-pushes from the reader are therefore not exposed by the public cell API. On
-headless surfaces append answers the new text directly.
+  (:help "voice-input-zig" "Stream Zig realtime-stt into the prompt with WebSocket status"
+   "/voice-zig start automatically appends new text to the initiating TUI's draft.
+The row shows connection and recent transcript activity, not transcript text.
+Stop before sending. /voice-zig stop collects the final text; cancel discards
+only undelivered text. /voice-zig start manual opts out of automatic appends.
+Use Alt+V or /voice-zig append to collect pending text after switching shells,
+or if delivery paused for a selection, dialog or slash command. Headless append
+returns text directly. Build the bundled CLI in realtime-stt/ with
+zig build -Doptimize=ReleaseSafe after copying or pulling the cell.
 Settings cover cli, device (--capture), input (positional FILE), ffmpeg,
 stop-file, sample-rate, language, context-bias, delay, chunk-bytes, realtime,
 binary, endpoint, api-key, verbose, plus the cell's max-seconds guard.
