@@ -485,7 +485,7 @@
 
 (defun %cli-help ()
   (multiple-value-bind (out err)
-      (uiop:run-program (list (%trim (setting :cli)) "--help")
+      (uiop:run-program (list (%configured-cli) "--help")
                         :output :string :error-output :string
                         :ignore-error-status t :external-format :utf-8)
     (if (plusp (length out)) out err)))
