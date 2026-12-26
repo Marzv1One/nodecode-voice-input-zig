@@ -554,7 +554,7 @@
 (define-hook nle::note-status-rows "voice-zig-pulse" (next model board)
   (multiple-value-prog1 (funcall next model board)
     ;; A transient gateway failure must not break unrelated board updates.
-    (ignore-errors (%deliver-pulse model board))))
+    (when (gethash model *shell-streams*) (ignore-errors (%deliver-pulse model board)))))
 
 (defun %menu ()
   "voice-input-zig — stream the Zig realtime-stt CLI
