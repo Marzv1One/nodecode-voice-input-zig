@@ -460,7 +460,7 @@
             (bt:with-lock-held (*lock*)
               (values (%take-text take) (%take-appended take) (%take-done take)
                       (%take-stop-requested take) (%take-exit-code take) (%take-error take)))
-          (format nil "~A~%captured: ~D characters; appended: ~D; unappended: ~D~%exit: ~A~@[~%error: ~A~]~%log: ~A~%argv: ~S"
+          (format nil "~A~%delivery: ~A~%captured: ~D characters; appended: ~D; unappended: ~D~%exit: ~A~@[~%error: ~A~]~%log: ~A~%argv: ~S"
                   (cond (error "Failed") (done "Finished")
                         (stop-requested "Stopping")
                         (t (format nil "Capturing for ~Ds"
