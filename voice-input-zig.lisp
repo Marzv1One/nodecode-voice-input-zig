@@ -347,7 +347,7 @@
 
 (defparameter *stream-started* "Streaming to prompt. /voice-zig stop to finish.")
 
-(defun %start (session-id &optional token (options (%options-from-settings)))
+(defun %start (session-id &optional token (options (%saved-options)))
   ;; Insert before the positional file argument's -- separator.
   (when (zerop (length (getf options :stop-file)))
     (setf (getf options :stop-file) (namestring (%stop-path))))
