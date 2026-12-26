@@ -1,7 +1,29 @@
 # voice-input-zig
 
-Stream the Zig `realtime-stt` CLI, with live transcript text and per-batch
-composer appends. The cell keeps independent takes for each Nodecode session.
+Stream the bundled Zig `realtime-stt` CLI, with live transcript text and
+per-batch composer appends. The cell keeps independent takes for each Nodecode
+session.
+
+## Bundled CLI
+
+The complete dependency-free Zig project is included in `realtime-stt/`:
+its sources, build files, CLI README, and local tests. It was copied from CLI
+commit `15a9fa1`; the original source checkout is not required.
+
+Build it from this cell directory:
+
+    cd realtime-stt
+    zig build -Doptimize=ReleaseSafe
+
+The executable is written to `zig-out/bin/realtime-stt` (`.exe` on Windows).
+A blank `cli` setting selects that bundled executable; set `cli` to an
+explicit path to override it. Build artifacts are ignored by Git, so run the
+build after copying or pulling the cell.
+
+Run the local tests with Python 3 available for the integration suite:
+
+    zig build test
+    zig build test-integration
 
 ## Commands
 
@@ -37,7 +59,7 @@ background push into the composer.
 
 | Field | CLI mapping / meaning |
 | --- | --- |
-| `cli` | Cell-only path to `realtime-stt.exe`; defaults to this project's ReleaseSafe build |
+| `cli` | Blank uses the bundled `realtime-stt/zig-out` build; set an explicit executable path to override |
 | `device` | `--capture DEVICE`; blank selects file mode instead |
 | `input` | Positional raw PCM `FILE`; requires blank `device` |
 | `ffmpeg` | `--ffmpeg PATH` for capture |
@@ -62,7 +84,7 @@ The default device is this machine's Intel microphone alternate name. Use
 
 ## Process lifecycle
 
-The wrapped CLI must include `--stop-file` support (commit `15a9fa1` or later).
+The bundled CLI includes `--stop-file` support from CLI commit `15a9fa1`.
 On a normal stop or watchdog expiry, the cell creates the take's control file.
 The CLI polls it between chunks, stops FFmpeg, drains buffered PCM, sends
 `input_audio.end`, and prints the final delta before exiting. Urgent cancel or
@@ -78,7 +100,8 @@ The cell was exercised with the real Zig CLI, an endless fake FFmpeg device,
 and the project's loopback WebSocket mock: the first append returned `Hel`, a
 stop-file stop took about 0.1 s, the remainder was exactly `lo\n`, final text
 was `Hello\n`, exit status was 0, and no process or control file leaked. The
-CLI's five local integration cases also pass.
+The bundled CLI's unit tests and all six local integration cases also pass
+from `realtime-stt/`.
 
 A regression check drove the cell's actual `(:draft " dictated" :how :append)`
 effect through the gateway JSON serializer and the TUI's effect performer with

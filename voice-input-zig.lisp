@@ -565,6 +565,8 @@ Tab takes the live row only on an empty composer; with text, use Alt+V or
   (:start (lambda () (nle:on-stop #'%stop-all)))
   (:help "voice-input-zig" "Stream Zig realtime-stt text with live status and batch appends"
    "/voice-zig start launches the configured CLI and reads stdout character by character.
+The Zig project is bundled in realtime-stt/; blank cli selects its zig-out build.
+Build there with zig build -Doptimize=ReleaseSafe after copying or pulling the cell.
 The live status row grows as text arrives. On this profile Alt+V, or
 /voice-zig append, appends exactly the new batch without replacing existing
 prompt text; Tab takes the row only when the composer is empty. /voice-zig stop
