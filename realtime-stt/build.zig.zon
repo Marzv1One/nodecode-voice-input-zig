@@ -1,0 +1,14 @@
+.{
+    .name = .realtime_stt,
+    .version = "0.1.0",
+    .fingerprint = 0x1c3b4c4f2f4612db,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tests",
+        "README.md",
+    },
+}

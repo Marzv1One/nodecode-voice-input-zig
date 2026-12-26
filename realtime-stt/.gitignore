@@ -1,0 +1,22 @@
+.zig-cache/
+zig-out/
+*.exe
+*.obj
+*.pdb
+__pycache__/
+*.pyc
+
+# Local audio and generated PCM
+*.wav
+*.pcm
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
