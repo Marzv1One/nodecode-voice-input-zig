@@ -65,6 +65,8 @@ class MockServer:
         self.binary = binary
         self.close_during_handshake = close_during_handshake
         self.audio = bytearray()
+        self.flushes = []
+        self.ended = False
         self.update = None
         self.error = None
         self.audio_started = threading.Event()
@@ -155,15 +157,19 @@ class MockServer:
                         send_frame(conn, 1, raw[:cut], fin=False)
                         send_frame(conn, 9, b"mock-ping")
                         send_frame(conn, 0, raw[cut:], fin=True)
+                elif event["type"] == "input_audio.flush":
+                    self.flushes.append(len(self.audio))
                 elif event["type"] == "input_audio.end":
-                    send_json(conn, {"type": "transcription.text.delta", "text": "lo"})
+                    self.ended = True
+                    if self.audio:
+                        send_json(conn, {"type": "transcription.text.delta", "text": "lo"})
                     send_json(conn, {
                         "type": "transcription.done",
-                        "text": "Hello",
+                        "text": "Hello" if self.audio else "",
                         "usage": {"prompt_audio_seconds": 1},
                     })
-                    send_frame(conn, 8, struct.pack("!H", 1000))
-                    # Wait for the client's close response before closing TCP.
+                    # The client initiates close after done. An extra unread
+                    # close frame can cause a TCP reset on Windows.
                     while True:
                         _, reply_opcode, _ = read_frame(conn)
                         if reply_opcode == 8:
@@ -226,7 +232,36 @@ def run_case(executable, binary=False):
     print(("binary" if binary else "base64") + ": exact transcript and audio verified")
 
 
+def run_vad_case(executable, binary=False, silent=False):
+    server = MockServer(binary=binary)
+    server.start()
+    command = base_command(executable, server) + ["--vad", "--vad-threshold-db=-42"]
+    if binary:
+        command.append("--binary")
+    quiet = bytes(640)  # 20 ms
+    speech = struct.pack("<hh", -2000, 2000) * 160
+    # A click is not speech. The first burst closes, the next ends mid-frame.
+    pcm = quiet * 12 + speech + quiet * 20
+    first = quiet * 10 + speech * 6 + quiet * 30
+    second = quiet * 10 + speech * 4 + speech[:78]
+    if not silent:
+        pcm += speech * 6 + quiet * 60 + speech * 4 + speech[:78]
+    result = subprocess.run(command, cwd=ROOT, env=clean_env(), input=pcm,
+                            capture_output=True, timeout=25)
+    server.finish()
+    assert result.returncode == 0, result.stderr
+    assert server.ended
+    assert result.stdout == (b"" if silent else b"Hello\n"), result.stdout
+    assert server.audio == (b"" if silent else first + second), len(server.audio)
+    assert server.flushes == ([] if silent else [len(first)]), server.flushes
+    states = [line.split()[-1] for line in result.stderr.splitlines()
+              if line.startswith(b"realtime-stt: vad ")]
+    assert states == [b"standby", b"listening"] * 2 if not silent else states == [b"standby"], states
+    print(f"vad: binary={binary} silent={silent}, PCM, flush, end and states verified")
+
+
 def run_close_case(executable):
+
     server = MockServer(close_during_handshake=True)
     server.start()
     process = subprocess.Popen(
@@ -263,7 +298,7 @@ def run_capture_case(executable, fake_ffmpeg, interrupt=False, stop_file=False):
         fd, stop_path = tempfile.mkstemp(prefix="realtime-stt-test-", suffix=".stop")
         os.close(fd)
         os.unlink(stop_path)  # The CLI polls for appearance, not contents.
-        command += ["--stop-file", stop_path]
+        command += ["--stop-file", stop_path, "--vad"]
     process = subprocess.Popen(
         command,
         cwd=ROOT,
@@ -318,6 +353,9 @@ def main():
     fake_ffmpeg = sys.argv[2] if len(sys.argv) > 2 else None
     run_case(executable, binary=False)
     run_case(executable, binary=True)
+    run_vad_case(executable, silent=True)
+    run_vad_case(executable)
+    run_vad_case(executable, binary=True)
     run_close_case(executable)
     if os.name == "nt" and fake_ffmpeg:
         run_capture_case(executable, fake_ffmpeg)

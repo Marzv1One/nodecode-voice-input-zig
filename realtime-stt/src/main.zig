@@ -1,5 +1,6 @@
 const std = @import("std");
 const Io = std.Io;
+const vad = @import("vad.zig");
 const websocket = @import("websocket.zig");
 const protocol = @import("protocol.zig");
 const capture_mod = @import("capture.zig");
@@ -23,6 +24,8 @@ const help_text =
     \\  --delay MS             Target streaming delay: 80..1200 in steps of 80, or 2400
     \\  --chunk-bytes N        Bytes per audio event, even and >= 2 (default: 3200)
     \\  --capture DEVICE       Capture a DirectShow audio device; cannot use FILE/--realtime
+    \\  --vad                  Gate silence locally, flush after pauses (default: off)
+    \\  --vad-threshold-db DB  VAD threshold in dBFS, -90..-1 (default: -42)
     \\  --ffmpeg PATH          FFmpeg executable for --capture (default: ffmpeg)
     \\  --stop-file PATH       When PATH appears, stop input and finalize the session
     \\  --realtime             Pace file/stdin input according to its sample rate
@@ -56,6 +59,8 @@ const Options = struct {
     delay_ms: ?u32 = null,
     chunk_bytes: usize = 3_200,
     realtime: bool = false,
+    vad_enabled: bool = false,
+    vad_threshold_db: i32 = -42,
     binary: bool = false,
     verbose: bool = false,
 
@@ -166,7 +171,7 @@ fn run(init: std.process.Init) !void {
     };
     const sender_thread = try std.Thread.spawn(.{}, Sender.threadMain, .{&sender});
 
-    const receive_result = receiveLoop(&socket, allocator, stdout, options.verbose);
+    const receive_result = receiveLoop(&socket, allocator, stdout, &options);
     if (receive_result) |_| {
         sender_thread.join();
         if (sender.failure) |err| return err;
@@ -224,10 +229,35 @@ const Sender = struct {
         self.done.store(true, .release);
     }
 
+    fn sendPcm(self: *Sender, chunk: []const u8) !void {
+        if (chunk.len == 0) return;
+        if (self.options.binary) {
+            try self.socket.sendBinary(chunk);
+        } else {
+            const event = try protocol.audioAppend(self.allocator, chunk);
+            defer self.allocator.free(event);
+            try self.socket.sendText(event);
+        }
+        self.bytes_sent += chunk.len;
+    }
+
+    fn reportVad(self: *Sender, active: bool) void {
+        if (self.options.verbose or self.options.stop_file != null)
+            std.debug.print("realtime-stt: vad {s}\n", .{if (active) "listening" else "standby"});
+    }
+
     fn run(self: *Sender) !void {
         const pcm = try self.allocator.alloc(u8, self.options.chunk_bytes);
         defer self.allocator.free(pcm);
         var stop_seen = false;
+        var pending: usize = 0;
+        var frame: [vad.max_frame_bytes]u8 = undefined;
+        var gate = if (self.options.vad_enabled)
+            vad.Gate.init(self.options.sample_rate, self.options.vad_threshold_db)
+        else
+            null;
+        const input = if (gate) |*g| frame[0..g.frame_bytes] else pcm;
+        if (gate != null) self.reportVad(false);
 
         while (true) {
             if (!stop_seen) {
@@ -244,19 +274,35 @@ const Sender = struct {
                     }
                 }
             }
-            const count = try self.input.readSliceShort(pcm);
+            const count = try self.input.readSliceShort(input);
             if (count == 0) break;
-            const chunk = pcm[0..count];
+            const chunk = input[0..count];
             if (chunk.len % 2 != 0) return error.OddPcmByteCount;
 
-            if (self.options.binary) {
-                try self.socket.sendBinary(chunk);
+            if (gate) |*g| {
+                const was_active = g.active;
+                var kept = g.push(chunk);
+                if (!was_active and g.active) self.reportVad(true);
+                // Repack retained frames into the configured WebSocket chunks.
+                while (kept.len > 0) {
+                    const n = @min(kept.len, pcm.len - pending);
+                    @memcpy(pcm[pending..][0..n], kept[0..n]);
+                    kept = kept[n..];
+                    pending += n;
+                    if (pending == pcm.len) {
+                        try self.sendPcm(pcm);
+                        pending = 0;
+                    }
+                }
+                if (was_active and !g.active) {
+                    try self.sendPcm(pcm[0..pending]);
+                    pending = 0;
+                    try self.socket.sendText(protocol.input_audio_flush);
+                    self.reportVad(false);
+                }
             } else {
-                const event = try protocol.audioAppend(self.allocator, chunk);
-                defer self.allocator.free(event);
-                try self.socket.sendText(event);
+                try self.sendPcm(chunk);
             }
-            self.bytes_sent += chunk.len;
 
             if (self.options.realtime) {
                 const numerator = @as(i64, @intCast(chunk.len)) * 1_000_000;
@@ -266,6 +312,7 @@ const Sender = struct {
                     try Io.sleep(self.io, Io.Duration.fromMicroseconds(microseconds), .real);
             }
         }
+        try self.sendPcm(pcm[0..pending]);
         try self.socket.sendText(protocol.input_audio_end);
     }
 };
@@ -302,8 +349,10 @@ fn receiveLoop(
     socket: *websocket.Client,
     allocator: Allocator,
     stdout: *Io.Writer,
-    verbose: bool,
+    options: *const Options,
 ) !void {
+    const verbose = options.verbose;
+    var have_text = false;
     while (true) {
         var message = try readRequiredMessage(socket, allocator);
         defer message.deinit();
@@ -316,12 +365,13 @@ fn receiveLoop(
             const text = protocol.stringField(parsed.value, "text") orelse
                 protocol.stringField(parsed.value, "delta") orelse
                 return error.InvalidTranscriptionDelta;
+            if (text.len != 0) have_text = true;
             try stdout.writeAll(text);
             try stdout.flush();
         } else if (std.mem.eql(u8, kind, "transcription.done")) {
             // done repeats the complete transcript. Deltas have already been
             // printed, so only terminate the output line here.
-            try stdout.writeByte('\n');
+            if (have_text or !options.vad_enabled) try stdout.writeByte('\n');
             try stdout.flush();
             if (verbose) {
                 if (protocol.objectField(parsed.value, "usage")) |usage| {
@@ -363,6 +413,7 @@ fn failRemote(allocator: Allocator, value: std.json.Value) error{RemoteError} {
 
 fn validateOptions(options: *const Options) !void {
     try options.session().validate();
+    if (options.vad_threshold_db < -90 or options.vad_threshold_db > -1) return error.InvalidVadThreshold;
     if (options.chunk_bytes < 2 or options.chunk_bytes % 2 != 0 or options.chunk_bytes > 16 * 1024 * 1024)
         return error.InvalidChunkSize;
     if (options.capture_device) |device| {
@@ -422,6 +473,10 @@ fn parseArgs(args: []const [:0]const u8) !Options {
             options.realtime = true;
             continue;
         }
+        if (!positional_only and std.mem.eql(u8, arg, "--vad")) {
+            options.vad_enabled = true;
+            continue;
+        }
         if (!positional_only and std.mem.eql(u8, arg, "--binary")) {
             options.binary = true;
             continue;
@@ -464,6 +519,10 @@ fn parseArgs(args: []const [:0]const u8) !Options {
                     return error.TooManyContextBiasTerms;
                 options.context_bias[options.context_bias_len] = value;
                 options.context_bias_len += 1;
+                continue;
+            }
+            if (try optionValue(args, &index, "--vad-threshold-db")) |value| {
+                options.vad_threshold_db = std.fmt.parseInt(i32, value, 10) catch return error.InvalidVadThreshold;
                 continue;
             }
             if (try optionValue(args, &index, "--delay")) |value| {
@@ -533,6 +592,18 @@ test "capture arguments parse and reject file input or artificial pacing" {
     const stray_ffmpeg = [_][:0]const u8{ "realtime-stt", "--ffmpeg", "ffmpeg-test" };
     const stray_options = try parseArgs(&stray_ffmpeg);
     try std.testing.expectError(error.FfmpegRequiresCapture, validateOptions(&stray_options));
+}
+
+test "VAD is opt-in and rejects invalid dBFS thresholds" {
+    try std.testing.expect(!(try parseArgs(&.{"realtime-stt"})).vad_enabled);
+    const options = try parseArgs(&.{ "realtime-stt", "--vad", "--vad-threshold-db=-54" });
+    try validateOptions(&options);
+    try std.testing.expect(options.vad_enabled);
+    try std.testing.expectEqual(-54, options.vad_threshold_db);
+    for ([_][:0]const u8{ "-91", "0", "2" }) |value| {
+        const bad = try parseArgs(&.{ "realtime-stt", "--vad-threshold-db", value });
+        try std.testing.expectError(error.InvalidVadThreshold, validateOptions(&bad));
+    }
 }
 
 test "argument parser rejects unknown options and odd chunks" {

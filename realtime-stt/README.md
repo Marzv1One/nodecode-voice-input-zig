@@ -106,6 +106,25 @@ and server errors go to **stderr**, so stdout can be redirected or piped. The
 final `transcription.done` event terminates the line but its repeated full
 transcript is not printed a second time.
 
+### Local voice activity detection (optional)
+
+```sh
+./zig-out/bin/realtime-stt.exe --capture "Microphone" --vad --vad-threshold-db -42
+```
+
+`--vad` works on capture, file and stdin. The socket opens as usual, but
+an energy gate checks approximately 20 ms frames locally before transmission.
+Three consecutive frames at or above the RMS threshold (after removing DC)
+open the gate, including up to 200 ms of preceding audio. Thirty consecutive
+quiet frames close it. The client sends that trailing audio and a single
+`input_audio.flush` without closing the session. Stop or EOF still sends
+`input_audio.end`. A VAD take without transcript deltas writes no newline.
+With `--verbose` or `--stop-file`, stderr reports `realtime-stt: vad standby`
+and `realtime-stt: vad listening` on state changes.
+
+More negative thresholds detect quieter sounds. Loud noise can also open the
+gate. This is not offline transcription, and long silences may time out.
+
 ### Options
 
 | Option | Meaning |
@@ -118,6 +137,8 @@ transcript is not printed a second time.
 | `--capture DEVICE` | Capture a Windows DirectShow audio device through FFmpeg; excludes FILE and `--realtime` |
 | `--ffmpeg PATH` | FFmpeg executable used by `--capture`; default `ffmpeg` |
 | `--stop-file PATH` | When the file appears, stop input, drain capture, and finalize the WebSocket session; intended for wrappers |
+| `--vad` | Enable local silence gating and utterance flushes; off by default |
+| `--vad-threshold-db DB` | Integer RMS threshold in dBFS, -90..-1; default -42 |
 | `--realtime` | Pace file/stdin input using the selected sample rate |
 | `--binary` | Send raw binary frames instead of base64 `input_audio.append` JSON |
 | `--endpoint URL` | Override the endpoint (also useful for a local `ws://` mock) |
@@ -149,7 +170,8 @@ zig build test-integration # local mock WebSocket, no API key or credits
 The integration test starts a loopback server, checks the HTTP upgrade and
 masked audio frames, decodes both base64 JSON and binary audio, exercises a
 fragmented delta with an interleaved ping, and verifies exact stdout and PCM
-bytes. On Windows it also uses a fake FFmpeg executable to verify capture
+bytes. VAD cases check silent input, two utterances, retained audio, status
+transitions and flush boundaries on both transports. On Windows it also uses a fake FFmpeg executable to verify capture
 arguments and PCM, then interrupts an endless capture with Ctrl+Break and checks
 that the final transcript still arrives. It does **not** test the live
 OpenRouter service or a physical microphone; use a short live capture and your

@@ -107,6 +107,8 @@
                                  (mapcar #'%trim (or (setting :context-bias) '())))
         :delay (%integer-setting :delay 0)
         :chunk-bytes (%integer-setting :chunk-bytes 3200)
+        :vad (and (setting :vad) t)
+        :vad-threshold-db (%integer-setting :vad-threshold-db -42)
         :realtime (and (setting :realtime) t)
         :binary (and (setting :binary) t)
         :endpoint (%trim (setting :endpoint))
@@ -134,6 +136,9 @@
       ((or (< rate 8000) (> rate 48000)) "sample-rate must be 8000..48000.")
       ((or (< chunk 2) (> chunk 16777216) (oddp chunk))
        "chunk-bytes must be even, at least 2, and at most 16777216.")
+      ((and (plusp (length device)) (getf options :vad)
+            (not (<= -90 (getf options :vad-threshold-db -42) -1)))
+       "vad-threshold-db must be -90..-1 dBFS.")
       ((not (or (zerop delay) (= delay 2400)
                 (and (<= 80 delay 1200) (zerop (mod delay 80)))))
        "delay must be 0 (CLI default), 80..1200 in steps of 80, or 2400.")
@@ -170,6 +175,9 @@
               (loop for term in (getf options :context-bias)
                     append (list "--context-bias" term))
               (when (plusp delay) (list "--delay" (write-to-string delay)))
+              (when (and (plusp (length device)) (getf options :vad))
+                (list "--vad" "--vad-threshold-db"
+                      (write-to-string (getf options :vad-threshold-db -42))))
               (when (getf options :realtime) (list "--realtime"))
               (when (getf options :binary) (list "--binary"))
               (when (plusp (length endpoint)) (list "--endpoint" endpoint))
@@ -208,6 +216,7 @@
         ((and state (%stream-state-last-delta state)
               (< (- now (%stream-state-last-delta state)) internal-time-units-per-second))
          "connected · transcribing")
+        ((and state (eq :standby (%stream-state-ready state))) "connected · standby")
         ((or (and state (%stream-state-ready state)) (plusp (length (%take-transcript take))))
          "connected · listening")
         (t "connecting")))
@@ -240,9 +249,28 @@
       (string-trim '(#\Newline #\Return #\Space)
                    (subseq text (max 0 (- (length text) 700)))))))
 
+(defun %stream-marker (text)
+  ;; Multiple transitions can arrive in one poll. Only the last one matters.
+  (let ((pos (search "realtime-stt: vad " text :from-end t)))
+    (cond ((and pos (search "vad standby" text :start2 pos)) :standby)
+          ((and pos (search "vad listening" text :start2 pos)) :listening)
+          ((search "realtime-stt: session ready; streaming PCM" text) t))))
+
+(defun %probe-stream (path)
+  ;; Poll a bounded suffix even with verbose logging enabled. Either edge
+  ;; may split a UTF-8 character while the CLI is writing.
+  (ignore-errors
+    (with-open-file (log path :element-type '(unsigned-byte 8))
+      (let* ((length (file-length log))
+             (bytes (make-array (min length 4096) :element-type '(unsigned-byte 8))))
+        (file-position log (- length (length bytes)))
+        (%stream-marker (sb-ext:octets-to-string bytes :end (read-sequence bytes log)
+                                                :external-format '(:utf-8 :replacement #\?)))))))
+
 (defun %read-stream (take)
   (let ((input (uiop:process-info-output (%take-process take)))
         (state (bt:with-lock-held (*lock*) (gethash take *streams*)))
+        (vad (member "--vad" (%take-argv take) :test #'equal))
         (next-tick 0) (next-probe 0))
     (loop for char = (read-char-no-hang input nil :eof)
           for now = (get-internal-real-time)
@@ -250,17 +278,17 @@
           do (when char
                (bt:with-lock-held (*lock*)
                  (vector-push-extend char (%take-transcript take))
-                 (setf (%stream-state-ready state) t
-                       (%stream-state-last-delta state) now)))
+                 (unless (%stream-state-ready state) (setf (%stream-state-ready state) t))
+                 (setf (%stream-state-last-delta state) now)))
              (when (>= now next-tick)
                (setf next-tick (+ now (ceiling internal-time-units-per-second 8)))
                ;; Older/external CLIs may not log readiness. Their first
                ;; stdout delta also proves the session made it through setup.
-               (when (and (not (%stream-state-ready state)) (>= now next-probe))
+               (when (and (or vad (not (%stream-state-ready state))) (>= now next-probe))
                  (setf next-probe (+ now (ceiling internal-time-units-per-second 4)))
-                 (when (search "realtime-stt: session ready; streaming PCM"
-                               (or (%log-tail (%take-log take)) ""))
-                   (bt:with-lock-held (*lock*) (setf (%stream-state-ready state) t))))
+                 (let ((marker (%probe-stream (%take-log take))))
+                   (when marker
+                     (bt:with-lock-held (*lock*) (setf (%stream-state-ready state) marker)))))
                (%publish take))
              (unless char (sleep 0.02)))))
 
@@ -620,6 +648,10 @@ Settings: /settings under voice-input-zig. Alt+V is a manual fallback.")
      :doc "--delay MS: 0 omits it (CLI default), or 80..1200 in steps of 80, or 2400")
     ("chunk-bytes" :integer :default 3200 :min 2
      :doc "--chunk-bytes N; even PCM bytes per audio event, at most 16777216")
+    ("vad" :boolean :default t
+     :doc "Microphone only: gate silence locally and flush after pauses; disable for continuous audio")
+    ("vad-threshold-db" :integer :default -42 :min -90 :max -1
+     :doc "Microphone energy threshold in dBFS (-90..-1); more negative detects quieter sounds")
     ("realtime" :boolean :default nil
      :doc "--realtime; pace file input (requires blank device; invalid with --capture)")
     ("binary" :boolean :default nil
@@ -638,7 +670,9 @@ Settings: /settings under voice-input-zig. Alt+V is a manual fallback.")
   (:start (lambda () (nle:on-stop #'%stop-all)))
   (:help "voice-input-zig" "Stream Zig realtime-stt into the prompt with WebSocket status"
    "/voice-zig start automatically appends new text to the initiating TUI's draft.
-The row shows connection and recent transcript activity, not transcript text.
+Mic VAD defaults on. Standby waits for sound locally, listening sends audio,
+transcribing indicates recent text. Tune vad-threshold-db (-42 dBFS by default)
+or disable vad for continuous streaming. File input is unaffected.
 Stop before sending. /voice-zig stop collects the final text; cancel discards
 only undelivered text. /voice-zig start manual opts out of automatic appends.
 Use Alt+V or /voice-zig append to collect pending text after switching shells,

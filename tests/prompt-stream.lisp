@@ -1,6 +1,31 @@
 ;;;; Evaluate with the cell loaded. No CLI, microphone, or network required.
 (in-package #:marzv1one-voice-input-zig)
 
+(let ((opts (list :cli "cli" :device "test" :ffmpeg "ffmpeg" :input ""
+                  :api-key "dummy" :sample-rate 16000 :chunk-bytes 3200
+                  :delay 0 :vad t :vad-threshold-db -50)))
+  (assert (search '("--vad" "--vad-threshold-db" "-50") (%build-arguments opts) :test #'equal))
+  (setf (getf opts :vad-threshold-db) 0)
+  (assert (search "vad-threshold-db" (%validate-options opts)))
+  (setf (getf opts :vad) nil)
+  (assert (not (member "--vad" (%build-arguments opts) :test #'equal)))
+  (setf (getf opts :vad) t (getf opts :device) "" (getf opts :input) "test.pcm")
+  (let ((argv (%build-arguments opts)))
+    (assert (and argv (not (member "--vad" argv :test #'equal))))))
+
+(let ((take (%make-take)) (state (make-%stream-state)) (now (get-internal-real-time)))
+  (assert (eq t (%stream-marker "realtime-stt: session ready; streaming PCM")))
+  (setf (%stream-state-ready state) (%stream-marker "realtime-stt: vad standby
+realtime-stt: vad listening"))
+  (assert (equal "connected · listening" (%stream-label take state now)))
+  (setf (%stream-state-ready state) (%stream-marker "realtime-stt: vad listening
+realtime-stt: vad standby"))
+  (assert (equal "connected · standby" (%stream-label take state now)))
+  (setf (%stream-state-last-delta state) now)
+  (assert (equal "connected · transcribing" (%stream-label take state now)))
+  (assert (equal "connected · standby" (%stream-label take state (+ now internal-time-units-per-second)))))
+
+
 (let* ((sid (nlk:make-durable-id "voice-test"))
        (model (make-instance 'gateway-chat-model :session-id sid))
        (other (make-instance 'gateway-chat-model :session-id sid))

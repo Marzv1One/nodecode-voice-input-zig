@@ -17,11 +17,29 @@ inside `keybinds.json` and reattach or relaunch the TUI:
 
     "/voice-zig stop": "alt+z"
 
-The row shows `connecting`, then `connected · listening` once the CLI reports
-session readiness. `connected · transcribing` means text arrived within the
-last second, not that a microphone detected speech. Dots mean text is pending.
-Older CLIs may stay at `connecting` until the first words arrive. Explicit stop
-or cancel clears the row; for a failure, see `/voice-zig status`.
+## Local voice activity detection
+
+Microphone takes use local voice activity detection (VAD) by default. The
+microphone stays on and the WebSocket opens immediately. Only detection is
+local: retained audio still goes to the transcription service. File input
+is unchanged. Rebuild the bundled CLI after updating; if using an older
+external CLI, turn off `vad` in `/settings` → `voice-input-zig`.
+
+After `connecting`, the row shows:
+
+- `connected · standby`: waiting for sound; no new audio is being sent.
+- `connected · listening`: audio is being streamed (continuous with VAD off).
+- `connected · transcribing`: text arrived in the last second. Dots mean text is pending.
+
+After 60 ms above the threshold, the CLI sends up to 200 ms of preceding
+sound along with the onset. After 600 ms of quiet it flushes the utterance
+and waits for more speech. This does not stop the take or submit the prompt.
+Stop normally when done. Long idle periods may time out; there is no automatic
+reconnect. Stop or cancel clears the row; for failures, see `/voice-zig status`.
+
+This is an energy detector, not a speech classifier. Sustained background
+noise can trigger it. If it misses quiet speech, try `vad-threshold-db = -50`;
+if room noise keeps it open, try `-35`. Changes apply to the next take.
 
 ## Bundled CLI
 
@@ -77,6 +95,8 @@ after reattaching. Headless callers collect the text directly with `append`.
 | `context-bias` | List of terms, each sent as another `--context-bias TERM` |
 | `delay` | `--delay MS`; 0 omits it, otherwise 80..1200 by 80, or 2400 |
 | `chunk-bytes` | `--chunk-bytes N`; even, 2..16777216; default 3200 |
+| `vad` | Microphone only: `--vad`; default on, turn off for continuous streaming |
+| `vad-threshold-db` | `--vad-threshold-db DB`; -90..-1 dBFS, default -42 |
 | `realtime` | `--realtime`; file pacing only, invalid with capture |
 | `binary` | `--binary`; raw WebSocket binary frames instead of base64 JSON |
 | `endpoint` | `--endpoint URL`; blank omits it and uses the CLI default |
