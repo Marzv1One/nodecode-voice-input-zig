@@ -522,8 +522,8 @@ Tab takes the live row only on an empty composer; with text, use Alt+V or
 (define-cell voice-input-zig
   (:section ("voice-input-zig")
     ("cli" :path
-     :default "C:/Users/SH_Develop/src/zig/realtime-stt/zig-out/bin/realtime-stt.exe"
-     :doc "Path to the Zig realtime-stt executable")
+     :default ""
+     :doc "Blank uses the bundled realtime-stt/zig-out build; set an executable path to override")
     ("device" :string
      :default "@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\\wave_{29C9B88F-803F-469C-9BC5-F42479B0A877}"
      :doc "DirectShow capture device for --capture; blank it to use input instead")
