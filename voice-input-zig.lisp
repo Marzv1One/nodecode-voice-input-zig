@@ -263,16 +263,14 @@
        (handler-case
            (progn
              (%read-stream take)
-               (let* ((code (uiop:wait-process (%take-process take)))
-                      (log (and (not (zerop code)) (%log-tail (%take-log take)))))
-                 (bt:with-lock-held (*lock*)
-                   (setf (%take-exit-code take) code))
-                 (when (and (not (zerop code))
-                            (not (bt:with-lock-held (*lock*) (%take-stop-requested take))))
-                   (bt:with-lock-held (*lock*)
-                     (setf (%take-error take)
-                           (format nil "CLI exited ~D~@[: ~A~]" code
-                                   (and log (plusp (length log))) log))))))
+             (let* ((code (uiop:wait-process (%take-process take)))
+                    (log (and (not (zerop code)) (%log-tail (%take-log take)))))
+               (bt:with-lock-held (*lock*)
+                 (setf (%take-exit-code take) code)
+                 (when (and (not (zerop code)) (not (%take-stop-requested take)))
+                   (setf (%take-error take)
+                         (format nil "CLI exited ~D~@[: ~A~]" code
+                                 (and log (plusp (length log)) log)))))))
            (error (condition)
              (bt:with-lock-held (*lock*)
                (setf (%take-error take) (princ-to-string condition)))
