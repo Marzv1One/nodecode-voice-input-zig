@@ -1,8 +1,27 @@
 # voice-input-zig
 
-Stream the bundled Zig `realtime-stt` CLI, with live transcript text and
-per-batch composer appends. The cell keeps independent takes for each Nodecode
-session.
+Stream dictation from the bundled Zig `realtime-stt` CLI directly into the
+Nodecode TUI prompt. The bottom row shows WebSocket status, not transcript
+text. Each session has its own take.
+
+## Dictate
+
+Run `/voice-zig start` in the TUI. New words appear at the end of the draft
+without pressing **Alt+V**. Nothing is submitted. Stop capture before sending;
+`/voice-zig stop` collects the last words. Cancel discards only text that has
+not yet reached the draft.
+
+**Stopping with text already in the prompt:** a bound slash command runs
+without replacing the draft. For example, if Alt+Z is free, add this entry
+inside `keybinds.json` and reattach or relaunch the TUI:
+
+    "/voice-zig stop": "alt+z"
+
+The row shows `connecting`, then `connected · listening` once the CLI reports
+session readiness. `connected · transcribing` means text arrived within the
+last second, not that a microphone detected speech. Dots mean text is pending.
+Older CLIs may stay at `connecting` until the first words arrive. Explicit stop
+or cancel clears the row; for a failure, see `/voice-zig status`.
 
 ## Bundled CLI
 
@@ -27,33 +46,22 @@ Run the local tests with Python 3 available for the integration suite:
 
 ## Commands
 
-    /voice-zig start     launch the CLI and begin reading stdout incrementally
-    /voice-zig append    append exactly the new transcript batch (alias: poll)
-    /voice-zig stop      stop gracefully and append the remainder (end, send)
-    /voice-zig cancel    stop and discard unappended text (discard)
-    /voice-zig status    state, character counts, redacted argv, and log path
-    /voice-zig devices   list FFmpeg DirectShow audio devices
-    /voice-zig cli-help  run the wrapped CLI's own --help
+    /voice-zig start         automatically append new text in this TUI
+    /voice-zig start manual  capture without automatic delivery
+    /voice-zig append        collect any pending text (alias: poll)
+    /voice-zig stop          stop gracefully and append the remainder (end, send)
+    /voice-zig cancel        stop and discard unappended text (discard)
+    /voice-zig status        state, character counts, redacted argv, and log path
+    /voice-zig devices       list FFmpeg DirectShow audio devices
+    /voice-zig cli-help      run the wrapped CLI's own --help
 
-**Incremental delivery boundary:** Nodecode performs `:draft` effects only when
-the invoking shell's command returns. Its public cell API does not let a worker
-thread push composer effects into that shell; `nle:slash` is explicitly
-"without a shell" and only returns effects. Therefore this cell:
-
-1. reads stdout character by character and grows a live status row as text
-   arrives (short deltas flush when the pipe becomes idle);
-2. uses **Alt+V**, bound in this profile's `keybinds.json` to
-   `/voice-zig append`, to append each new batch through the normal
-   `(:draft TEXT :how :append)` effect. The chord runs around the existing
-   draft, so previous prompt text stays intact. **Tab takes the status row only
-   when the composer is empty**; with existing text, use Alt+V or the slash
-   command. Other profiles can bind any free chord to `/voice-zig append`; and
-3. appends the remainder when `/voice-zig stop` returns.
-
-Reattach or relaunch the TUI after editing `keybinds.json`; shells read that file
-at launch. On headless surfaces, where `:draft` is unavailable, `append` answers
-the new text directly. This is incremental batch append, not an automatic
-background push into the composer.
+The gateway publishes a status update when text is pending. The TUI that
+started the take requests just the unseen suffix and applies a normal
+`(:draft TEXT :how :append)` effect on the UI thread. Automatic delivery
+pauses while a selection, dialog, question or slash command is active, or
+while viewing a different session. It does not follow you to another shell.
+Use `/voice-zig append` (**Alt+V** in this profile) as a fallback, including
+after reattaching. Headless callers collect the text directly with `append`.
 
 ## Settings (`/settings` -> `voice-input-zig`)
 
@@ -96,17 +104,18 @@ with realtime-alpha access. No API call is made until `/voice-zig start`.
 
 ## Verification
 
-The cell was exercised with the real Zig CLI, an endless fake FFmpeg device,
-and the project's loopback WebSocket mock: the first append returned `Hel`, a
-stop-file stop took about 0.1 s, the remainder was exactly `lo\n`, final text
-was `Hello\n`, exit status was 0, and no process or control file leaked. The
-The bundled CLI's unit tests and all six local integration cases also pass
-from `realtime-stt/`.
+With the cell loaded, run this in the Nodecode image to check the shell hooks
+and draft effects without a microphone or API key:
 
-A regression check drove the cell's actual `(:draft " dictated" :how :append)`
-effect through the gateway JSON serializer and the TUI's effect performer with
-`Please review` already in the composer and the caret away from its end. The
-result was exactly `Please review dictated`: existing text was preserved and
-the dictation went at the end. The saved Alt+V binding also resolves without a
-collision. Tab remains empty-composer-only in the TUI by design. No live
-OpenRouter credits were used.
+    (load (merge-pathnames "tests/prompt-stream.lisp" (cell-directory "voice-input-zig")))
+
+The test checks that status updates contain no dictated text, a second shell
+and an active selection do not consume text, repeated or stale notifications
+cannot duplicate it, and a preexisting draft is preserved.
+
+A separate loopback check with the Zig CLI, fake FFmpeg, and the project's
+WebSocket mock delivered `Hel` automatically and `lo
+` on stop, leaving
+`Existing: Hello
+` in the editor. A rejected handshake produced `failed`
+with the peer's close reason in `/voice-zig status`. No API credits were used.
