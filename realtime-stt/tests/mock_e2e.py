@@ -61,11 +61,13 @@ def send_json(conn, value):
 
 
 class MockServer:
-    def __init__(self, binary=False, close_during_handshake=False):
+    def __init__(self, binary=False, close_during_handshake=False,
+                 resume_after=None, early_done=False):
         self.binary = binary
         self.close_during_handshake = close_during_handshake
         self.audio = bytearray()
-        self.flushes = []
+        self.resume_after = resume_after
+        self.early_done = early_done
         self.ended = False
         self.update = None
         self.error = None
@@ -122,6 +124,7 @@ class MockServer:
             send_json(conn, {"type": "session.updated"})
 
             sent_partial = False
+            resumed = False
             while True:
                 fin, opcode, payload = read_frame(conn)
                 if opcode == 10:  # pong to the ping injected between fragments
@@ -148,6 +151,16 @@ class MockServer:
                 if event["type"] == "input_audio.append":
                     self.audio.extend(chunk)
                     self.audio_started.set()
+                    if self.early_done:
+                        # Keep the connection open. The client must stop the mic
+                        # itself instead of joining an endless sender.
+                        send_json(conn, {"type": "transcription.done", "text": ""})
+                        try:
+                            while conn.recv(4096):
+                                pass
+                        except ConnectionResetError:
+                            pass
+                        return
                     if not sent_partial:
                         sent_partial = True
                         raw = json.dumps({
@@ -157,15 +170,21 @@ class MockServer:
                         send_frame(conn, 1, raw[:cut], fin=False)
                         send_frame(conn, 9, b"mock-ping")
                         send_frame(conn, 0, raw[cut:], fin=True)
+                    if (self.resume_after is not None and not resumed
+                            and len(self.audio) > self.resume_after):
+                        # Only deliver the second delta after the gate reopens.
+                        assert len(self.audio) - len(chunk) == self.resume_after
+                        send_json(conn, {"type": "transcription.text.delta", "text": "lo again"})
+                        resumed = True
                 elif event["type"] == "input_audio.flush":
-                    self.flushes.append(len(self.audio))
+                    raise AssertionError("a pause must not finalize the transcription")
                 elif event["type"] == "input_audio.end":
                     self.ended = True
-                    if self.audio:
+                    if self.audio and not resumed:
                         send_json(conn, {"type": "transcription.text.delta", "text": "lo"})
                     send_json(conn, {
                         "type": "transcription.done",
-                        "text": "Hello" if self.audio else "",
+                        "text": "Hello again" if resumed else ("Hello" if self.audio else ""),
                         "usage": {"prompt_audio_seconds": 1},
                     })
                     # The client initiates close after done. An extra unread
@@ -233,17 +252,17 @@ def run_case(executable, binary=False):
 
 
 def run_vad_case(executable, binary=False, silent=False):
-    server = MockServer(binary=binary)
-    server.start()
-    command = base_command(executable, server) + ["--vad", "--vad-threshold-db=-42"]
-    if binary:
-        command.append("--binary")
     quiet = bytes(640)  # 20 ms
     speech = struct.pack("<hh", -2000, 2000) * 160
     # A click is not speech. The first burst closes, the next ends mid-frame.
     pcm = quiet * 12 + speech + quiet * 20
     first = quiet * 10 + speech * 6 + quiet * 30
     second = quiet * 10 + speech * 4 + speech[:78]
+    server = MockServer(binary=binary, resume_after=len(first))
+    server.start()
+    command = base_command(executable, server) + ["--vad", "--vad-threshold-db=-42"]
+    if binary:
+        command.append("--binary")
     if not silent:
         pcm += speech * 6 + quiet * 60 + speech * 4 + speech[:78]
     result = subprocess.run(command, cwd=ROOT, env=clean_env(), input=pcm,
@@ -251,13 +270,12 @@ def run_vad_case(executable, binary=False, silent=False):
     server.finish()
     assert result.returncode == 0, result.stderr
     assert server.ended
-    assert result.stdout == (b"" if silent else b"Hello\n"), result.stdout
+    assert result.stdout == (b"" if silent else b"Hello again\n"), result.stdout
     assert server.audio == (b"" if silent else first + second), len(server.audio)
-    assert server.flushes == ([] if silent else [len(first)]), server.flushes
     states = [line.split()[-1] for line in result.stderr.splitlines()
               if line.startswith(b"realtime-stt: vad ")]
     assert states == [b"standby", b"listening"] * 2 if not silent else states == [b"standby"], states
-    print(f"vad: binary={binary} silent={silent}, PCM, flush, end and states verified")
+    print(f"vad: binary={binary} silent={silent}, PCM, transcript, end and states verified")
 
 
 def run_close_case(executable):
@@ -281,11 +299,11 @@ def run_close_case(executable):
     print("close diagnostic: peer code 1011 and reason verified")
 
 
-def run_capture_case(executable, fake_ffmpeg, interrupt=False, stop_file=False):
-    server = MockServer()
+def run_capture_case(executable, fake_ffmpeg, interrupt=False, stop_file=False, early_done=False):
+    server = MockServer(early_done=early_done)
     server.start()
     env = clean_env()
-    if interrupt or stop_file:
+    if interrupt or stop_file or early_done:
         env.pop("FAKE_FFMPEG_ONCE", None)
     else:
         env["FAKE_FFMPEG_ONCE"] = "1"
@@ -293,6 +311,8 @@ def run_capture_case(executable, fake_ffmpeg, interrupt=False, stop_file=False):
         "--capture", "Fake Microphone",
         "--ffmpeg", fake_ffmpeg,
     ]
+    if early_done:
+        command.append("--vad")
     stop_path = None
     if stop_file:
         fd, stop_path = tempfile.mkstemp(prefix="realtime-stt-test-", suffix=".stop")
@@ -332,6 +352,11 @@ def run_capture_case(executable, fake_ffmpeg, interrupt=False, stop_file=False):
                 pass
         server.finish()
 
+    if early_done:
+        assert process.returncode != 0 and b"PrematureTranscriptionDone" in stderr, stderr
+        assert stdout == b"", stdout
+        print("capture: unexpected done stopped capture without a newline")
+        return
     assert process.returncode == 0, (process.returncode, stdout, stderr, server.error)
     assert stdout == b"Hello\n", (stdout, stderr)
     audio = bytes(server.audio)
@@ -361,6 +386,7 @@ def main():
         run_capture_case(executable, fake_ffmpeg)
         run_capture_case(executable, fake_ffmpeg, interrupt=True)
         run_capture_case(executable, fake_ffmpeg, stop_file=True)
+        run_capture_case(executable, fake_ffmpeg, early_done=True)
     else:
         print("capture: skipped (requires Windows and the fake-ffmpeg artifact)")
 

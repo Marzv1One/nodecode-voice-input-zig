@@ -24,7 +24,7 @@ const help_text =
     \\  --delay MS             Target streaming delay: 80..1200 in steps of 80, or 2400
     \\  --chunk-bytes N        Bytes per audio event, even and >= 2 (default: 3200)
     \\  --capture DEVICE       Capture a DirectShow audio device; cannot use FILE/--realtime
-    \\  --vad                  Gate silence locally, flush after pauses (default: off)
+    \\  --vad                  Gate silence locally across pauses (default: off)
     \\  --vad-threshold-db DB  VAD threshold in dBFS, -90..-1 (default: -42)
     \\  --ffmpeg PATH          FFmpeg executable for --capture (default: ffmpeg)
     \\  --stop-file PATH       When PATH appears, stop input and finalize the session
@@ -171,7 +171,7 @@ fn run(init: std.process.Init) !void {
     };
     const sender_thread = try std.Thread.spawn(.{}, Sender.threadMain, .{&sender});
 
-    const receive_result = receiveLoop(&socket, allocator, stdout, &options);
+    const receive_result = receiveLoop(&socket, allocator, stdout, &options, &sender.ending);
     if (receive_result) |_| {
         sender_thread.join();
         if (sender.failure) |err| return err;
@@ -189,6 +189,8 @@ fn run(init: std.process.Init) !void {
             if (capture) |*cap| {
                 _ = cap.wait() catch {};
             }
+            // Do not mask an early terminal event with an abort-induced write error.
+            if (err == error.PrematureTranscriptionDone) return err;
             if (sender.failure) |sender_err| return sender_err;
             return err;
         }
@@ -217,6 +219,7 @@ const Sender = struct {
     io: Io,
     options: *const Options,
     capture: ?*capture_mod.Capture = null,
+    ending: std.atomic.Value(bool) = .init(false),
     done: std.atomic.Value(bool) = .init(false),
     failure: ?anyerror = null,
     bytes_sent: u64 = 0,
@@ -297,7 +300,8 @@ const Sender = struct {
                 if (was_active and !g.active) {
                     try self.sendPcm(pcm[0..pending]);
                     pending = 0;
-                    try self.socket.sendText(protocol.input_audio_flush);
+                    // Drain our partial chunk only. On OpenRouter, input_audio.flush
+                    // can produce transcription.done and end the whole take.
                     self.reportVad(false);
                 }
             } else {
@@ -313,6 +317,8 @@ const Sender = struct {
             }
         }
         try self.sendPcm(pcm[0..pending]);
+        // Publish before sending: the receiver can see done before sendText returns.
+        self.ending.store(true, .release);
         try self.socket.sendText(protocol.input_audio_end);
     }
 };
@@ -350,6 +356,7 @@ fn receiveLoop(
     allocator: Allocator,
     stdout: *Io.Writer,
     options: *const Options,
+    ending: *const std.atomic.Value(bool),
 ) !void {
     const verbose = options.verbose;
     var have_text = false;
@@ -369,6 +376,9 @@ fn receiveLoop(
             try stdout.writeAll(text);
             try stdout.flush();
         } else if (std.mem.eql(u8, kind, "transcription.done")) {
+            // Joining a still-live sender here would leave capture running with
+            // nobody reading transcripts. Use the normal error cleanup instead.
+            if (!ending.load(.acquire)) return error.PrematureTranscriptionDone;
             // done repeats the complete transcript. Deltas have already been
             // printed, so only terminate the output line here.
             if (have_text or !options.vad_enabled) try stdout.writeByte('\n');

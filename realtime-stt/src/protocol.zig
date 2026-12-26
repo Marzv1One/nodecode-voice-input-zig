@@ -3,7 +3,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub const input_audio_end = "{\"type\":\"input_audio.end\"}";
-pub const input_audio_flush = "{\"type\":\"input_audio.flush\"}";
 
 pub const SessionOptions = struct {
     sample_rate: u32 = 16_000,

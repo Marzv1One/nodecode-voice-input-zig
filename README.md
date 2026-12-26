@@ -32,9 +32,9 @@ After `connecting`, the row shows:
 - `connected · transcribing`: text arrived in the last second. Dots mean text is pending.
 
 After 60 ms above the threshold, the CLI sends up to 200 ms of preceding
-sound along with the onset. After 600 ms of quiet it flushes the utterance
-and waits for more speech. This does not stop the take or submit the prompt.
-Stop normally when done. Long idle periods may time out; there is no automatic
+sound along with the onset. After 600 ms of quiet it pauses audio transmission
+without ending transcription. Speak again to keep adding to the same draft.
+Stop when done to collect any remaining words. This does not submit the prompt. Long idle periods may time out; there is no automatic
 reconnect. Stop or cancel clears the row; for failures, see `/voice-zig status`.
 
 This is an energy detector, not a speech classifier. Sustained background

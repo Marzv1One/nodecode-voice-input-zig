@@ -116,9 +116,11 @@ transcript is not printed a second time.
 an energy gate checks approximately 20 ms frames locally before transmission.
 Three consecutive frames at or above the RMS threshold (after removing DC)
 open the gate, including up to 200 ms of preceding audio. Thirty consecutive
-quiet frames close it. The client sends that trailing audio and a single
-`input_audio.flush` without closing the session. Stop or EOF still sends
-`input_audio.end`. A VAD take without transcript deltas writes no newline.
+quiet frames close it. The client sends that trailing audio, including any
+partial chunk, but not `input_audio.flush`: that can end transcription on
+OpenRouter. More speech resumes the same stream. Only Stop or EOF sends
+`input_audio.end`. An unexpected `transcription.done` before then stops
+capture with `PrematureTranscriptionDone` instead of leaving the mic running. A VAD take without transcript deltas writes no newline.
 With `--verbose` or `--stop-file`, stderr reports `realtime-stt: vad standby`
 and `realtime-stt: vad listening` on state changes.
 
@@ -137,7 +139,7 @@ gate. This is not offline transcription, and long silences may time out.
 | `--capture DEVICE` | Capture a Windows DirectShow audio device through FFmpeg; excludes FILE and `--realtime` |
 | `--ffmpeg PATH` | FFmpeg executable used by `--capture`; default `ffmpeg` |
 | `--stop-file PATH` | When the file appears, stop input, drain capture, and finalize the WebSocket session; intended for wrappers |
-| `--vad` | Enable local silence gating and utterance flushes; off by default |
+| `--vad` | Gate silence locally across pauses; off by default |
 | `--vad-threshold-db DB` | Integer RMS threshold in dBFS, -90..-1; default -42 |
 | `--realtime` | Pace file/stdin input using the selected sample rate |
 | `--binary` | Send raw binary frames instead of base64 `input_audio.append` JSON |
@@ -171,8 +173,9 @@ The integration test starts a loopback server, checks the HTTP upgrade and
 masked audio frames, decodes both base64 JSON and binary audio, exercises a
 fragmented delta with an interleaved ping, and verifies exact stdout and PCM
 bytes. VAD cases check silent input, two utterances, retained audio, status
-transitions and flush boundaries on both transports. On Windows it also uses a fake FFmpeg executable to verify capture
-arguments and PCM, then interrupts an endless capture with Ctrl+Break and checks
-that the final transcript still arrives. It does **not** test the live
+transitions and transcript continuity across pauses on both transports.
+On Windows a fake FFmpeg executable tests capture arguments and PCM, final
+transcript delivery after Ctrl+Break or a stop file, and capture shutdown
+on premature `transcription.done`. It does **not** test the live
 OpenRouter service or a physical microphone; use a short live capture and your
 own key for that final check.

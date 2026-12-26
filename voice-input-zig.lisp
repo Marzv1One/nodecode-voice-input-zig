@@ -649,7 +649,7 @@ Settings: /settings under voice-input-zig. Alt+V is a manual fallback.")
     ("chunk-bytes" :integer :default 3200 :min 2
      :doc "--chunk-bytes N; even PCM bytes per audio event, at most 16777216")
     ("vad" :boolean :default t
-     :doc "Microphone only: gate silence locally and flush after pauses; disable for continuous audio")
+     :doc "Microphone only: gate silence locally across pauses; disable for continuous audio")
     ("vad-threshold-db" :integer :default -42 :min -90
      :doc "Microphone energy threshold in dBFS (-90..-1); more negative detects quieter sounds")
     ("realtime" :boolean :default nil
